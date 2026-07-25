@@ -33,13 +33,16 @@ configure it.
 
 ## Requirements
 
-- Node.js ≥ 20
-- [OpenClaw](https://openclaw.ai) installed with a config at `~/.openclaw/openclaw.json`
-  (run `openclaw configure` once if you haven't)
+- Node.js 22.22.3+, 24.15.0+, or 25.9.0+ (matching OpenClaw's supported runtimes)
+- An OpenClaw config at `~/.openclaw/openclaw.json` (run `openclaw onboard` once if
+  you haven't). The UI pins and uses OpenClaw `2026.7.1-2`, while retaining a fallback
+  to a compatible global installation.
 
 ## Quick start (development)
 
 ```bash
+nvm install
+nvm use
 npm install
 npm run dev
 ```

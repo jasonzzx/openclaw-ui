@@ -19,6 +19,9 @@ export default function Overview({ config, status, go }) {
         <div className="stat">
           <div className="k">OpenClaw version</div>
           <div className="v">{status?.version || '—'}</div>
+          {status?.supportedVersion && status.version !== status.supportedVersion && (
+            <div className="muted">UI tested with {status.supportedVersion}</div>
+          )}
         </div>
         <div className="stat">
           <div className="k">Gateway</div>

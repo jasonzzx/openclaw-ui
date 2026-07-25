@@ -3,7 +3,10 @@ import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { HOME } from './config-store.js';
+
+export const SUPPORTED_OPENCLAW_VERSION = '2026.7.1-2';
 
 // ---------------------------------------------------------------------------
 // Locating a working `openclaw` + matching `node`.
@@ -28,11 +31,20 @@ function tryRun(nodeBin, openclawBin) {
 }
 
 async function resolveCli() {
-  // 1. Plain PATH lookup — works when there's no version-manager mismatch.
+  // 1. Prefer the version pinned by this project so the config editor and CLI
+  // behavior stay on the same tested OpenClaw release.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const bundled = path.resolve(here, '../../node_modules/openclaw/openclaw.mjs');
+  if (fs.existsSync(bundled)) {
+    const candidate = await tryRun(process.execPath, bundled);
+    if (candidate) return candidate;
+  }
+
+  // 2. Plain PATH lookup — supports existing global installations.
   const bare = await tryRun('node', 'openclaw');
   if (bare) return { nodeBin: 'node', openclawBin: 'openclaw' };
 
-  // 2. Find openclaw's real file, then use the Node next to it explicitly.
+  // 3. Find openclaw's real file, then use the Node next to it explicitly.
   const whichBin = await new Promise((resolve) => {
     execFile('/usr/bin/which', ['openclaw'], { timeout: 5000 }, (err, stdout = '') =>
       resolve(err ? null : stdout.trim() || null)
@@ -46,7 +58,7 @@ async function resolveCli() {
     if (candidate) return candidate;
   }
 
-  // 3. Last resort: scan nvm-installed Node versions for one with openclaw.
+  // 4. Last resort: scan nvm-installed Node versions for one with openclaw.
   const nvmDir = process.env.NVM_DIR || path.join(os.homedir(), '.nvm');
   const versionsDir = path.join(nvmDir, 'versions', 'node');
   let versions = [];
@@ -94,8 +106,10 @@ export function getVersion() {
   return new Promise((resolve) => {
     execOpenclaw(['-V'], { timeout: 15000 }, (err, stdout) => {
       if (err) return resolve(null);
-      // output looks like "OpenClaw 2026.5.12 (f066dd2)" — keep just the version part
-      cachedVersion = stdout.trim().replace(/^OpenClaw\s+/i, '');
+      // Output includes a commit hash; expose only the comparable release version.
+      cachedVersion =
+        stdout.trim().match(/^OpenClaw\s+([^\s]+)/i)?.[1] ||
+        stdout.trim().replace(/^OpenClaw\s+/i, '');
       resolve(cachedVersion);
     });
   });

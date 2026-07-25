@@ -20,6 +20,7 @@ import {
   getGatewayInfo,
   startGateway,
   stopGateway,
+  SUPPORTED_OPENCLAW_VERSION,
 } from './openclaw.js';
 
 const app = express();
@@ -37,6 +38,7 @@ app.get('/api/status', async (_req, res) => {
     const agents = config.agents?.list || [];
     res.json({
       version,
+      supportedVersion: SUPPORTED_OPENCLAW_VERSION,
       configPath,
       mtimeMs,
       agentCount: agents.length,
