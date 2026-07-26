@@ -271,7 +271,8 @@ export default function Channels({ config, mutate, go }) {
                     >
                       {agents.map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.id}
+                          {a.name || a.id}
+                          {a.name ? ` (${a.id})` : ''}
                           {a.default ? ' ★' : ''}
                         </option>
                       ))}

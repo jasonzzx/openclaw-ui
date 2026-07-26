@@ -609,6 +609,15 @@ table.tbl {
   font-size: 15px;
 }
 
+.agent-card .agent-id {
+  display: block;
+  margin: 3px 0 0 25px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+}
+
 .agent-card .prop {
   display: flex;
   justify-content: space-between;
@@ -651,6 +660,90 @@ table.tbl {
 .agent-card.new:hover {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+/* ---------- organization chart ---------- */
+.org-chart {
+  overflow-x: auto;
+  padding: 12px 4px 4px;
+}
+
+.org-chart ul {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.org-chart li {
+  position: relative;
+  text-align: center;
+}
+
+.org-chart li > ul {
+  margin-top: 24px;
+}
+
+.org-chart li > ul::before {
+  background: var(--border);
+  content: '';
+  height: 24px;
+  left: 50%;
+  position: absolute;
+  top: 100%;
+  width: 1px;
+}
+
+.org-person {
+  min-width: 160px;
+  padding: 11px 16px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.org-person:hover {
+  border-color: var(--accent);
+}
+
+.org-name,
+.org-id,
+.org-role,
+.org-reports {
+  display: block;
+}
+
+.org-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.org-id,
+.org-role,
+.org-reports {
+  margin-top: 3px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+
+.org-id {
+  font-family: var(--mono);
+}
+
+.org-role {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.org-unplaced {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
 }
 
 /* ---------- modal ---------- */

@@ -20,7 +20,7 @@ export default function ArchDiagram({ config, status, onNavigate }) {
   const boundChannels = (agentId) =>
     bindings.filter((b) => b.agentId === agentId).map((b) => b.match?.channel).filter(Boolean);
 
-  const AH = 66; // agent box height
+  const AH = 82; // agent box height
   const AGAP = 14;
   const agentsTotal = Math.max(agents.length, 1) * AH + (Math.max(agents.length, 1) - 1) * AGAP;
   const colH = Math.max(agentsTotal, 160);
@@ -183,13 +183,28 @@ export default function ArchDiagram({ config, status, onNavigate }) {
             <g key={a.id} onClick={() => onNavigate('agents')}>
               <rect className="diag-box clickable" x="680" y={ay} width="225" height={AH} rx="10" />
               <text className="diag-title" x="694" y={ay + 22} style={{ pointerEvents: 'none' }}>
-                🤖 {a.id}
+                🤖 {trunc(a.name || a.id, 24)}
                 {a.default ? ' ★' : ''}
               </text>
-              <text className="diag-mono" x="694" y={ay + 40} style={{ pointerEvents: 'none' }}>
+              {a.name && (
+                <text className="diag-mono" x="694" y={ay + 38} style={{ pointerEvents: 'none' }}>
+                  id: {trunc(a.id, 25)}
+                </text>
+              )}
+              <text
+                className="diag-mono"
+                x="694"
+                y={ay + (a.name ? 56 : 44)}
+                style={{ pointerEvents: 'none' }}
+              >
                 {trunc(effModel(a), 32)}
               </text>
-              <text className="diag-mono" x="694" y={ay + 56} style={{ pointerEvents: 'none' }}>
+              <text
+                className="diag-mono"
+                x="694"
+                y={ay + (a.name ? 72 : 62)}
+                style={{ pointerEvents: 'none' }}
+              >
                 📁 {trunc(basename(effWorkspace(a)), 28)}
               </text>
             </g>

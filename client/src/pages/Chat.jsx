@@ -82,7 +82,8 @@ export default function Chat({ config, status }) {
         <select style={{ width: 180 }} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
           {agents.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.id}
+              {a.name || a.id}
+              {a.name ? ` (${a.id})` : ''}
               {a.default ? ' ★' : ''}
             </option>
           ))}

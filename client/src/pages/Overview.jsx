@@ -5,6 +5,7 @@ import ArchDiagram from '../components/ArchDiagram.jsx';
 export default function Overview({ config, status, go }) {
   const agents = config.agents?.list || [];
   const gw = config.gateway || {};
+  const defaultAgent = agents.find((a) => a.id === status?.defaultAgent) || agents[0];
 
   return (
     <>
@@ -37,7 +38,9 @@ export default function Overview({ config, status, go }) {
           <div className="k">Agents</div>
           <div className="v">
             {agents.length}
-            <span className="kv-inline">★ {status?.defaultAgent || agents[0]?.id || '—'}</span>
+            <span className="kv-inline">
+              ★ {defaultAgent?.name || defaultAgent?.id || '—'}
+            </span>
           </div>
         </div>
         <div className="stat">
