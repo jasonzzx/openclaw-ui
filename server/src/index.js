@@ -18,10 +18,12 @@ import {
   runAgentTurn,
   validateConfig,
   getGatewayInfo,
+  getCliInfo,
   startGateway,
   stopGateway,
   SUPPORTED_OPENCLAW_VERSION,
 } from './openclaw.js';
+import { listAgents, agentsShape, primaryAgentId } from './agents.js';
 
 const app = express();
 app.use(express.json({ limit: '4mb' }));
@@ -34,15 +36,23 @@ app.get('/api/status', async (_req, res) => {
     const { config, path: configPath, mtimeMs } = readConfig();
     const gw = config.gateway || {};
     const port = Number(gw.port || 18789);
-    const [version, gatewayInfo] = await Promise.all([getVersion(), getGatewayInfo(port)]);
-    const agents = config.agents?.list || [];
+    const [version, gatewayInfo, cli] = await Promise.all([
+      getVersion(),
+      getGatewayInfo(port),
+      getCliInfo(),
+    ]);
+    const agents = listAgents(config);
     res.json({
       version,
       supportedVersion: SUPPORTED_OPENCLAW_VERSION,
+      cli,
       configPath,
       mtimeMs,
       agentCount: agents.length,
-      defaultAgent: (agents.find((a) => a.default) || agents[0])?.id ?? null,
+      agentsShape: agentsShape(config),
+      // Not a config concept — `default: true` is retired. This only preselects
+      // dropdowns, so it's deliberately not called "defaultAgent".
+      primaryAgentId: primaryAgentId(config),
       gateway: {
         ...gatewayInfo,
         port,

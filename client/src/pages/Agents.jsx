@@ -1,5 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Section, Field, Badge, Learn, Modal, Callout } from '../components/ui.jsx';
+import {
+  listAgents,
+  isLegacyShape,
+  managerOf,
+  createsCycle,
+  routesFor,
+  upsertAgent,
+  removeAgent,
+  setManager,
+} from '../lib/agents.js';
 
 const KNOWN_MODELS = [
   'anthropic/claude-opus-4-8',
@@ -10,23 +20,29 @@ const KNOWN_MODELS = [
 const InheritBadge = ({ overridden }) =>
   overridden ? <Badge kind="accent">override</Badge> : <Badge>inherited</Badge>;
 
-const managerOf = (agentId, agents) =>
-  agents.find((agent) => agent.subagents?.allowAgents?.includes(agentId))?.id || '';
-
-const createsCycle = (agentId, managerId, agents) => {
-  let current = managerId;
-  const visited = new Set();
-  while (current && !visited.has(current)) {
-    if (current === agentId) return true;
-    visited.add(current);
-    current = managerOf(current, agents);
+// Which channels reach this agent. Replaces the old ★ default badge: with
+// `agents.ownership: "explicit"` there is no catch-all agent any more, so the
+// useful question is what actually routes here.
+function RouteBadges({ channels }) {
+  if (!channels.length) return <Badge>no channel route</Badge>;
+  if (channels.length <= 2) {
+    return (
+      <>
+        {channels.map((c) => (
+          <Badge kind="accent" key={c}>
+            {c}
+          </Badge>
+        ))}
+      </>
+    );
   }
-  return false;
-};
+  return <Badge kind="accent">{channels.length} channels</Badge>;
+}
 
-export default function Agents({ config, mutate }) {
+export default function Agents({ config, mutate, go }) {
   const defaults = config.agents?.defaults || {};
-  const agents = config.agents?.list || [];
+  const agents = listAgents(config);
+  const legacy = isLegacyShape(config);
   const [editing, setEditing] = useState(null); // { original: agent|null, form: {...} }
 
   const modelSuggestions = useMemo(() => {
@@ -45,7 +61,6 @@ export default function Agents({ config, mutate }) {
         name: agent?.name || '',
         description: agent?.description || '',
         managerId: agent ? managerOf(agent.id, agents) : '',
-        isDefault: !!agent?.default,
         workspace: agent?.workspace || '',
         primary: agent?.model?.primary || '',
         fallbacks: (agent?.model?.fallbacks || []).join('\n'),
@@ -62,84 +77,50 @@ export default function Agents({ config, mutate }) {
       return alert(`An agent with id "${id}" already exists.`);
 
     mutate((c) => {
-      c.agents = c.agents || {};
-      c.agents.list = c.agents.list || [];
-      const list = c.agents.list;
-      const entry = original ? list.find((a) => a.id === original.id) : {};
-      if (!original) list.push(entry);
+      upsertAgent(c, id, (entry) => {
+        if (form.name.trim()) entry.name = form.name.trim();
+        else delete entry.name;
+        if (form.description.trim()) entry.description = form.description.trim();
+        else delete entry.description;
 
-      entry.id = id;
-      if (form.name.trim()) entry.name = form.name.trim();
-      else delete entry.name;
-      if (form.description.trim()) entry.description = form.description.trim();
-      else delete entry.description;
+        // blank = inherit from defaults (key removed entirely)
+        if (form.workspace.trim()) entry.workspace = form.workspace.trim();
+        else delete entry.workspace;
+
+        // Touch only the two model keys this form owns. `model` also carries
+        // params, agentRuntime and per-model policy that the UI doesn't show,
+        // so replacing or deleting the whole object would silently drop them.
+        const fallbacks = form.fallbacks
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const model = entry.model || {};
+        if (form.primary.trim()) model.primary = form.primary.trim();
+        else delete model.primary;
+        if (fallbacks.length) model.fallbacks = fallbacks;
+        else delete model.fallbacks;
+        if (Object.keys(model).length) entry.model = model;
+        else delete entry.model;
+      });
 
       // This org-chart edge is also the native OpenClaw delegation permission.
-      list.forEach((agent) => {
-        const allowed = agent.subagents?.allowAgents;
-        if (!Array.isArray(allowed)) return;
-        agent.subagents.allowAgents = allowed.filter((agentId) => agentId !== id);
-        if (!agent.subagents.allowAgents.length) {
-          delete agent.subagents.allowAgents;
-          if (!Object.keys(agent.subagents).length) delete agent.subagents;
-        }
-      });
-      if (form.managerId) {
-        const manager = list.find((agent) => agent.id === form.managerId);
-        manager.subagents = manager.subagents || {};
-        manager.subagents.allowAgents = manager.subagents.allowAgents || [];
-        if (!manager.subagents.allowAgents.includes(id)) manager.subagents.allowAgents.push(id);
-      }
-
-      // exactly one default agent at a time
-      if (form.isDefault) {
-        list.forEach((a) => delete a.default);
-        entry.default = true;
-      } else {
-        delete entry.default;
-      }
-
-      // blank = inherit from defaults (key removed entirely)
-      if (form.workspace.trim()) entry.workspace = form.workspace.trim();
-      else delete entry.workspace;
-
-      const fallbacks = form.fallbacks
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (form.primary.trim() || fallbacks.length) {
-        entry.model = {};
-        if (form.primary.trim()) entry.model.primary = form.primary.trim();
-        if (fallbacks.length) entry.model.fallbacks = fallbacks;
-      } else {
-        delete entry.model;
-      }
+      setManager(c, id, form.managerId);
     });
     setEditing(null);
   };
 
   const deleteAgent = (agent) => {
+    const routes = routesFor(config, agent.id);
+    const routeWarning = routes.length
+      ? `\n\n${routes.join(', ')} currently route${routes.length === 1 ? 's' : ''} to this agent. Removing it leaves ${routes.length === 1 ? 'that channel' : 'those channels'} unrouted, so incoming messages there won't be answered.`
+      : '';
     if (
       !window.confirm(
-        `Remove agent "${agent.id}" from the config?\n\nIts workspace folder and session history stay on disk — only the config entry is removed.`
+        `Remove agent "${agent.id}" from the config?\n\nIts workspace folder and session history stay on disk — only the config entry is removed.${routeWarning}`
       )
     )
       return;
-    mutate((c) => {
-      c.agents.list = c.agents.list.filter((a) => a.id !== agent.id);
-      c.agents.list.forEach((a) => {
-        if (!Array.isArray(a.subagents?.allowAgents)) return;
-        a.subagents.allowAgents = a.subagents.allowAgents.filter((id) => id !== agent.id);
-        if (!a.subagents.allowAgents.length) {
-          delete a.subagents.allowAgents;
-          if (!Object.keys(a.subagents).length) delete a.subagents;
-        }
-      });
-      // keep exactly one default
-      if (agent.default && c.agents.list.length && !c.agents.list.some((a) => a.default)) {
-        c.agents.list[0].default = true;
-      }
-    });
+    mutate((c) => removeAgent(c, agent.id));
   };
 
   const setDefaults = (fn) =>
@@ -160,12 +141,24 @@ export default function Agents({ config, mutate }) {
         defaults</b> — the badges below show which is which.
       </p>
 
+      {legacy && (
+        <Callout kind="warn">
+          This config still uses the retired <code>agents.list</code> array. OpenClaw replaced it
+          with <code>agents.entries</code>, and editing agents here is disabled until it's
+          migrated — writing the new shape alongside the old one would leave both keys in the
+          file. Run <code>openclaw doctor --fix</code> in a terminal, then reload. Doctor also
+          converts the old <code>default: true</code> marker into real channel routing, which a
+          rename alone can't do.
+        </Callout>
+      )}
+
       <Learn title="Defaults vs. overrides — how inheritance works">
         <p>
-          <code>agents.defaults</code> is the template every agent starts from. An agent entry in{' '}
-          <code>agents.list</code> only needs an <code>id</code>; any field it doesn't set
-          (workspace, model…) falls through to the defaults. This keeps the config small: change
-          the default model once, and every non-overriding agent follows.
+          <code>agents.defaults</code> is the template every agent starts from. Each key under{' '}
+          <code>agents.entries</code> is an agent id, and the entry itself only needs the fields
+          it wants to override; anything it doesn't set (workspace, model…) falls through to the
+          defaults. This keeps the config small: change the default model once, and every
+          non-overriding agent follows.
         </p>
         <ul>
           <li>
@@ -277,20 +270,21 @@ export default function Agents({ config, mutate }) {
 
       <Section
         title={`Your agents (${agents.length})`}
-        subtitle="★ marks the default agent — it receives any message that isn't explicitly routed to another agent."
+        subtitle="The badge on each card shows which channels route to that agent. Messages from a channel with no binding aren't answered by anyone."
       >
         <div className="agent-grid">
           {agents.map((a) => {
             const model = a.model?.primary || defaults.model?.primary;
             const workspace = a.workspace || defaults.workspace;
+            const routes = routesFor(config, a.id);
             return (
-              <div key={a.id} className={`agent-card ${a.default ? 'is-default' : ''}`}>
+              <div key={a.id} className="agent-card">
                 <div className="head">
                   <span className="aname">
                     🤖 {a.name || a.id}
                     {a.name && <span className="agent-id">{a.id}</span>}
                   </span>
-                  {a.default && <Badge kind="accent">★ default</Badge>}
+                  <RouteBadges channels={routes} />
                 </div>
                 <div className="prop">
                   <span className="pk">role</span>
@@ -320,13 +314,24 @@ export default function Agents({ config, mutate }) {
                   <InheritBadge overridden={!!a.model?.fallbacks} />
                 </div>
                 <div className="actions">
-                  <button className="btn sm" onClick={() => openEditor(a)}>
+                  <button
+                    className="btn sm"
+                    disabled={legacy}
+                    title={legacy ? 'Run openclaw doctor --fix first' : undefined}
+                    onClick={() => openEditor(a)}
+                  >
                     Edit
                   </button>
                   <button
                     className="btn sm danger"
-                    disabled={agents.length === 1}
-                    title={agents.length === 1 ? 'You need at least one agent' : undefined}
+                    disabled={legacy || agents.length === 1}
+                    title={
+                      legacy
+                        ? 'Run openclaw doctor --fix first'
+                        : agents.length === 1
+                          ? 'You need at least one agent'
+                          : undefined
+                    }
                     onClick={() => deleteAgent(a)}
                   >
                     Delete
@@ -335,9 +340,11 @@ export default function Agents({ config, mutate }) {
               </div>
             );
           })}
-          <div className="agent-card new" onClick={() => openEditor(null)}>
-            ＋ New agent
-          </div>
+          {!legacy && (
+            <div className="agent-card new" onClick={() => openEditor(null)}>
+              ＋ New agent
+            </div>
+          )}
         </div>
       </Section>
 
@@ -345,7 +352,7 @@ export default function Agents({ config, mutate }) {
         title="Organization chart"
         subtitle="Manager → direct-report links also grant the manager permission to delegate tasks to those agents."
       >
-        <OrgChart agents={agents} onEdit={openEditor} />
+        <OrgChart agents={agents} onEdit={openEditor} disabled={legacy} />
       </Section>
 
       <datalist id="model-suggestions">
@@ -440,21 +447,36 @@ export default function Agents({ config, mutate }) {
                 ))}
             </select>
           </Field>
-          <Field
-            label={
-              <span className="row">
-                Default agent
-                <input
-                  type="checkbox"
-                  checked={editing.form.isDefault}
-                  onChange={(e) =>
-                    setEditing((s) => ({ ...s, form: { ...s.form, isDefault: e.target.checked } }))
-                  }
-                />
-              </span>
-            }
-            hint="The default agent handles unrouted messages. Making this one default un-defaults the others."
-          />
+          {editing.original && (
+            <Field
+              label="Routing"
+              hint="Which channels reach this agent. OpenClaw no longer has a catch-all default agent, so routing is set per channel on the Channels page."
+            >
+              <div className="row">
+                {routesFor(config, editing.original.id).length ? (
+                  <span>
+                    Reached from{' '}
+                    <b>{routesFor(config, editing.original.id).join(', ')}</b>.
+                  </span>
+                ) : (
+                  <span className="muted">
+                    Not routed from any channel — this agent only answers delegation from
+                    another agent, and the Chat console.
+                  </span>
+                )}
+                <button
+                  className="btn sm"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => {
+                    setEditing(null);
+                    go('channels');
+                  }}
+                >
+                  Edit routing →
+                </button>
+              </div>
+            </Field>
+          )}
           <Field
             label="Workspace"
             hint={
@@ -513,7 +535,7 @@ export default function Agents({ config, mutate }) {
   );
 }
 
-function OrgChart({ agents, onEdit }) {
+function OrgChart({ agents, onEdit, disabled }) {
   if (!agents.length) {
     return <Callout kind="info">Create an agent to start building your organization.</Callout>;
   }
@@ -543,7 +565,7 @@ function OrgChart({ agents, onEdit }) {
       .filter(Boolean);
     return (
       <li key={agent.id}>
-        <button className="org-person" onClick={() => onEdit(agent)}>
+        <button className="org-person" disabled={disabled} onClick={() => onEdit(agent)}>
           <span className="org-name">{agent.name || agent.id}</span>
           <span className="org-id">{agent.id}</span>
           <span className="org-role">{agent.description || 'Agent'}</span>

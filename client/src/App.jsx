@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getConfig, getStatus, previewConfig, applyConfig } from './api.js';
 import { Modal, DiffView, Toast, StatusPill } from './components/ui.jsx';
+import { agentCount } from './lib/agents.js';
 import Overview from './pages/Overview.jsx';
 import Agents from './pages/Agents.jsx';
 import Channels from './pages/Channels.jsx';
@@ -166,9 +167,9 @@ export default function App() {
             onClick={() => setPage(p.id)}
           >
             <span>{p.icon}</span> {p.label}
-            {p.id === 'agents' && draft.agents?.list && (
+            {p.id === 'agents' && agentCount(draft) > 0 && (
               <span style={{ marginLeft: 'auto' }} className="badge">
-                {draft.agents.list.length}
+                {agentCount(draft)}
               </span>
             )}
           </button>
@@ -236,8 +237,15 @@ export default function App() {
           <div className="callout info">
             🛡️ Before writing, the current <code>openclaw.json</code> is copied to{' '}
             <code>~/.openclaw/config-backups/</code>. You can restore any backup from the{' '}
-            <b>Backups</b> page. A running Gateway usually picks up config changes on restart —
-            restart it with <code>openclaw gateway restart</code> if a change doesn't take effect.
+            <b>Backups</b> page.{' '}
+            {dirtySections.includes('gateway') ? (
+              <>
+                Gateway network and auth settings (port, bind, auth, Tailscale) need a restart to
+                take effect — run <code>openclaw gateway restart</code> after applying.
+              </>
+            ) : (
+              <>A running Gateway applies agent, model, tool and channel changes on its own.</>
+            )}
           </div>
           {review === 'loading' ? (
             <p className="muted">Computing diff and validating…</p>

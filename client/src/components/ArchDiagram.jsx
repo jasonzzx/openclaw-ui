@@ -1,4 +1,5 @@
 import React from 'react';
+import { listAgents, isRouteBinding } from '../lib/agents.js';
 
 const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '');
 const basename = (p) => (p ? p.split('/').filter(Boolean).pop() : '');
@@ -9,14 +10,14 @@ const basename = (p) => (p ? p.split('/').filter(Boolean).pop() : '');
  * with Plugins / Tools / Skills hanging off the Gateway.
  */
 export default function ArchDiagram({ config, status, onNavigate }) {
-  const agents = config?.agents?.list || [];
+  const agents = listAgents(config);
   const defaults = config?.agents?.defaults || {};
   const gw = config?.gateway || {};
   const pluginCount = Object.keys(config?.plugins?.entries || {}).length;
   const toolsProfile = config?.tools?.profile || 'default';
   const up = status?.gateway?.up;
   const channels = Object.entries(config?.channels || {});
-  const bindings = (config?.bindings || []).filter((b) => b.type === 'route');
+  const bindings = (config?.bindings || []).filter(isRouteBinding);
   const boundChannels = (agentId) =>
     bindings.filter((b) => b.agentId === agentId).map((b) => b.match?.channel).filter(Boolean);
 
@@ -163,7 +164,7 @@ export default function ArchDiagram({ config, status, onNavigate }) {
         {agents.map((a, i) => {
           const ay = agentOffset + i * (AH + AGAP) + AH / 2;
           const bound = boundChannels(a.id);
-          const label = bound.length ? bound.join(', ') : a.default ? 'default route' : '';
+          const label = bound.length ? bound.join(', ') : '';
           return (
             <g key={a.id}>
               <path className="diag-arrow" d={`M570,${cy} C 622,${cy} 626,${ay} 673,${ay}`} />
@@ -184,7 +185,6 @@ export default function ArchDiagram({ config, status, onNavigate }) {
               <rect className="diag-box clickable" x="680" y={ay} width="225" height={AH} rx="10" />
               <text className="diag-title" x="694" y={ay + 22} style={{ pointerEvents: 'none' }}>
                 🤖 {trunc(a.name || a.id, 24)}
-                {a.default ? ' ★' : ''}
               </text>
               {a.name && (
                 <text className="diag-mono" x="694" y={ay + 38} style={{ pointerEvents: 'none' }}>

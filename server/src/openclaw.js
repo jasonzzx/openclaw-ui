@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOME } from './config-store.js';
 
-export const SUPPORTED_OPENCLAW_VERSION = '2026.7.1-2';
+export const SUPPORTED_OPENCLAW_VERSION = '2026.9.2';
 
 // ---------------------------------------------------------------------------
 // Locating a working `openclaw` + matching `node`.
@@ -22,27 +22,45 @@ export const SUPPORTED_OPENCLAW_VERSION = '2026.7.1-2';
 
 let cliPromise;
 
-function tryRun(nodeBin, openclawBin) {
+const parseVersion = (stdout) =>
+  stdout.trim().match(/^OpenClaw\s+([^\s]+)/i)?.[1] || null;
+
+// Resolves one candidate, keeping its version so callers can tell *which*
+// OpenClaw they got — a mismatched one still runs, it just answers differently.
+function tryRun(nodeBin, openclawBin, strategy) {
   return new Promise((resolve) => {
-    execFile(nodeBin, [openclawBin, '-V'], { timeout: 8000 }, (err, stdout = '') => {
-      resolve(!err && /OpenClaw/i.test(stdout) ? { nodeBin, openclawBin } : null);
+    execFile(nodeBin, [openclawBin, '-V'], { timeout: 8000 }, (err, stdout = '', stderr = '') => {
+      if (err || !/OpenClaw/i.test(stdout)) {
+        // Engine-check failures land here: the file exists and is the right
+        // script, but the Node running it is too old. Keep the reason.
+        const why = (stderr || err?.message || 'no OpenClaw version banner').trim();
+        return resolve({ ok: false, nodeBin, openclawBin, strategy, reason: firstLine(why) });
+      }
+      resolve({ ok: true, nodeBin, openclawBin, strategy, version: parseVersion(stdout) });
     });
   });
 }
 
 async function resolveCli() {
+  const attempts = [];
+  const attempt = async (nodeBin, openclawBin, strategy) => {
+    const result = await tryRun(nodeBin, openclawBin, strategy);
+    attempts.push(result);
+    return result.ok ? result : null;
+  };
+
   // 1. Prefer the version pinned by this project so the config editor and CLI
   // behavior stay on the same tested OpenClaw release.
   const here = path.dirname(fileURLToPath(import.meta.url));
   const bundled = path.resolve(here, '../../node_modules/openclaw/openclaw.mjs');
   if (fs.existsSync(bundled)) {
-    const candidate = await tryRun(process.execPath, bundled);
-    if (candidate) return candidate;
+    const candidate = await attempt(process.execPath, bundled, 'bundled');
+    if (candidate) return { ...candidate, attempts };
   }
 
   // 2. Plain PATH lookup — supports existing global installations.
-  const bare = await tryRun('node', 'openclaw');
-  if (bare) return { nodeBin: 'node', openclawBin: 'openclaw' };
+  const bare = await attempt('node', 'openclaw', 'path');
+  if (bare) return { ...bare, attempts };
 
   // 3. Find openclaw's real file, then use the Node next to it explicitly.
   const whichBin = await new Promise((resolve) => {
@@ -54,8 +72,8 @@ async function resolveCli() {
     // Node lives alongside openclaw in the same bin/ dir (not the symlink's
     // resolved target dir, which is usually lib/node_modules/openclaw/).
     const dir = path.dirname(whichBin);
-    const candidate = await tryRun(path.join(dir, 'node'), whichBin);
-    if (candidate) return candidate;
+    const candidate = await attempt(path.join(dir, 'node'), whichBin, 'which');
+    if (candidate) return { ...candidate, attempts };
   }
 
   // 4. Last resort: scan nvm-installed Node versions for one with openclaw.
@@ -71,16 +89,64 @@ async function resolveCli() {
     const dir = path.join(versionsDir, v, 'bin');
     const openclawBin = path.join(dir, 'openclaw');
     if (!fs.existsSync(openclawBin)) continue;
-    const candidate = await tryRun(path.join(dir, 'node'), openclawBin);
-    if (candidate) return candidate;
+    const candidate = await attempt(path.join(dir, 'node'), openclawBin, 'nvm-scan');
+    if (candidate) return { ...candidate, attempts };
   }
 
-  return null; // openclaw CLI not found anywhere usable
+  return { ok: false, attempts }; // openclaw CLI not found anywhere usable
 }
 
-function getCli() {
+// Where the resolved CLI came from and whether it matches the pin. Falling back
+// to some other OpenClaw on the machine used to be silent, which is how this
+// project ran three releases behind its own pin without anyone noticing.
+export async function getCliInfo() {
+  const cli = await getCli();
+  if (!cli) {
+    return { found: false, matchesPin: false, supportedVersion: SUPPORTED_OPENCLAW_VERSION };
+  }
+  return {
+    found: true,
+    path: cli.openclawBin,
+    nodeBin: cli.nodeBin,
+    version: cli.version ?? null,
+    strategy: cli.strategy,
+    matchesPin: cli.version === SUPPORTED_OPENCLAW_VERSION,
+    supportedVersion: SUPPORTED_OPENCLAW_VERSION,
+  };
+}
+
+let warned = false;
+
+async function getCli() {
   if (!cliPromise) cliPromise = resolveCli();
-  return cliPromise;
+  const resolved = await cliPromise;
+  if (!warned) {
+    warned = true;
+    warnAboutCli(resolved);
+  }
+  return resolved.ok ? resolved : null;
+}
+
+function warnAboutCli(resolved) {
+  if (!resolved.ok) {
+    console.warn('[openclaw-ui] No usable openclaw CLI found. Tried:');
+    for (const a of resolved.attempts) {
+      console.warn(`  - ${a.strategy}: ${a.openclawBin} (${a.reason})`);
+    }
+    return;
+  }
+  if (resolved.version !== SUPPORTED_OPENCLAW_VERSION) {
+    console.warn(
+      `[openclaw-ui] Using OpenClaw ${resolved.version} from ${resolved.openclawBin}, ` +
+        `but this UI is built for ${SUPPORTED_OPENCLAW_VERSION}.`
+    );
+  }
+  if (resolved.strategy !== 'bundled') {
+    const skipped = resolved.attempts.filter((a) => !a.ok);
+    for (const a of skipped) {
+      console.warn(`[openclaw-ui] Skipped ${a.strategy} (${a.openclawBin}): ${a.reason}`);
+    }
+  }
 }
 
 // Runs `openclaw <args>`, resolving a working node+openclaw pair first.
@@ -99,20 +165,11 @@ function execOpenclawP(args, timeout) {
   });
 }
 
-let cachedVersion;
-
-export function getVersion() {
-  if (cachedVersion) return Promise.resolve(cachedVersion);
-  return new Promise((resolve) => {
-    execOpenclaw(['-V'], { timeout: 15000 }, (err, stdout) => {
-      if (err) return resolve(null);
-      // Output includes a commit hash; expose only the comparable release version.
-      cachedVersion =
-        stdout.trim().match(/^OpenClaw\s+([^\s]+)/i)?.[1] ||
-        stdout.trim().replace(/^OpenClaw\s+/i, '');
-      resolve(cachedVersion);
-    });
-  });
+// Resolution already ran `-V` to pick a candidate, so reuse that answer rather
+// than spawning the CLI a second time to ask the same question.
+export async function getVersion() {
+  const cli = await getCli();
+  return cli?.version ?? null;
 }
 
 export function probePort(port, host = '127.0.0.1', timeoutMs = 1200) {
@@ -130,7 +187,11 @@ export function probePort(port, host = '127.0.0.1', timeoutMs = 1200) {
 
 // Checks a proposed config against OpenClaw's own validator without touching
 // the real file: writes it to a temp state dir and runs `openclaw config validate`.
-// Resolves { ok, output? } or null when the openclaw CLI is unavailable.
+// Resolves { ok, issues?, output? } or null when the openclaw CLI is unavailable.
+//
+// Uses --json rather than matching prose. The old prose check was also subtly
+// wrong: "Config valid" is a prefix of "Config validation error:", so only the
+// exit-code guard kept it from passing a bad config.
 export function validateConfig(serialized) {
   return new Promise((resolve) => {
     let dir;
@@ -141,7 +202,7 @@ export function validateConfig(serialized) {
       return resolve(null);
     }
     execOpenclaw(
-      ['config', 'validate'],
+      ['config', 'validate', '--json'],
       {
         timeout: 30000,
         env: {
@@ -155,11 +216,34 @@ export function validateConfig(serialized) {
         if (err && err.code === 'ENOENT') return resolve(null);
         // eslint-disable-next-line no-control-regex
         const output = `${stdout}\n${stderr}`.replace(/\x1b\[[0-9;]*m/g, '').trim();
-        if (!err && /Config valid/i.test(output)) return resolve({ ok: true });
+
+        const parsed = extractJson(stdout);
+        if (parsed && typeof parsed.valid === 'boolean') {
+          if (parsed.valid) return resolve({ ok: true });
+          return resolve({
+            ok: false,
+            issues: Array.isArray(parsed.issues) ? parsed.issues : null,
+            output: formatIssues(parsed) || output.slice(0, 4000),
+          });
+        }
+
+        // Fall back to the old prose check if --json ever stops being honored,
+        // so an unexpected output change degrades instead of blocking every save.
+        if (!err && /^Config valid/im.test(output)) return resolve({ ok: true });
         resolve({ ok: false, output: output.slice(0, 4000) });
       }
     );
   });
+}
+
+function formatIssues(parsed) {
+  if (!Array.isArray(parsed.issues) || !parsed.issues.length) {
+    return parsed.error?.message || null;
+  }
+  return parsed.issues
+    .map((issue) => `${issue.path ? `${issue.path}: ` : ''}${issue.message}`)
+    .join('\n')
+    .slice(0, 4000);
 }
 
 // Runs one agent turn through the OpenClaw Gateway via the CLI.
@@ -270,34 +354,41 @@ function readManagedPid() {
   return pid;
 }
 
-export function getServiceStatus() {
+// `--no-probe` is the fast, service-only view, but the running Gateway's own
+// version only comes back when the connectivity probe runs — so probe only when
+// we already know something is listening, and stay cheap when it isn't.
+export function getServiceStatus({ probe = false } = {}) {
   return new Promise((resolve) => {
     execOpenclaw(
-      ['gateway', 'status', '--json', '--no-probe'],
+      ['gateway', 'status', '--json', ...(probe ? [] : ['--no-probe'])],
       { timeout: 15000 },
       (err, stdout = '') => {
         if (err) return resolve(null);
-        try {
-          const data = JSON.parse(stdout);
-          resolve({
-            installed: data.service?.command != null,
-            loaded: !!data.service?.loaded,
-            runtimeStatus: data.service?.runtime?.status ?? null,
-          });
-        } catch {
-          resolve(null);
-        }
+        // Banner-tolerant like the other CLI JSON readers — a plain JSON.parse
+        // here would throw on any prelude the CLI decides to print.
+        const data = extractJson(stdout);
+        if (!data) return resolve(null);
+        resolve({
+          installed: data.service?.command != null,
+          loaded: !!data.service?.loaded,
+          runtimeStatus: data.service?.runtime?.status ?? null,
+          // Version of the *running* Gateway, which can differ from the CLI's.
+          runningVersion: data.gateway?.version ?? null,
+        });
       }
     );
   });
 }
 
 export async function getGatewayInfo(port) {
-  const [up, service] = await Promise.all([probePort(port), getServiceStatus()]);
+  const up = await probePort(port);
+  const service = await getServiceStatus({ probe: up });
   return {
     up,
     serviceInstalled: service?.installed ?? null,
     serviceLoaded: service?.loaded ?? null,
+    serviceRuntimeStatus: service?.runtimeStatus ?? null,
+    runningVersion: service?.runningVersion ?? null,
     managedPid: readManagedPid(),
     logFile: RUN_LOG,
   };

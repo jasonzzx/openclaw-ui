@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { sendChat } from '../api.js';
 import { Learn, Callout } from '../components/ui.jsx';
+import { listAgents, primaryAgentId } from '../lib/agents.js';
 
 const THINKING = ['default', 'off', 'minimal', 'low', 'medium', 'high'];
 
 export default function Chat({ config, status }) {
-  const agents = config.agents?.list || [];
-  const defaultAgent = (agents.find((a) => a.default) || agents[0])?.id || '';
-  const [agentId, setAgentId] = useState(defaultAgent);
+  const agents = listAgents(config);
+  // Preselect the most-routed agent. This is only a convenience — OpenClaw has
+  // no default agent any more, and the console can talk to any of them.
+  const [agentId, setAgentId] = useState(() => primaryAgentId(config) || agents[0]?.id || '');
   const [thinking, setThinking] = useState('default');
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,7 +86,6 @@ export default function Chat({ config, status }) {
             <option key={a.id} value={a.id}>
               {a.name || a.id}
               {a.name ? ` (${a.id})` : ''}
-              {a.default ? ' ★' : ''}
             </option>
           ))}
         </select>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Section, Field, Badge, Learn, Callout, Toggle, Modal } from '../components/ui.jsx';
+import { listAgents, primaryAgentId, isRouteBinding } from '../lib/agents.js';
 
 const CHANNEL_TYPES = [
   'telegram',
@@ -44,9 +45,10 @@ const isSecretKey = (k) => /token|secret|password|key/i.test(k);
 
 export default function Channels({ config, mutate, go }) {
   const channels = config.channels || {};
-  const agents = config.agents?.list || [];
+  const agents = listAgents(config);
   const bindings = config.bindings || [];
-  const defaultAgent = (agents.find((a) => a.default) || agents[0])?.id;
+  // Only a prefill for newly added bindings — not a config concept any more.
+  const suggestedAgent = primaryAgentId(config);
   const [adding, setAdding] = useState(null); // { type, botToken, name }
   const [shownSecrets, setShownSecrets] = useState({});
 
@@ -100,9 +102,10 @@ export default function Channels({ config, mutate, go }) {
       fn(c.bindings[i]);
     });
 
-  const routeBindings = bindings
-    .map((b, i) => ({ b, i }))
-    .filter(({ b }) => b.type === 'route');
+  // A binding with no `type` is a route — that's the legacy route form, and it's
+  // exactly what `openclaw doctor --fix` writes when migrating a default agent.
+  // Filtering on `type === 'route'` hid those entirely.
+  const routeBindings = bindings.map((b, i) => ({ b, i })).filter(({ b }) => isRouteBinding(b));
 
   return (
     <>
@@ -126,9 +129,9 @@ export default function Channels({ config, mutate, go }) {
             <code>openclaw.json</code> — treat that file like a password.
           </li>
           <li>
-            <b>3. Restart the Gateway</b> (<code>openclaw gateway restart</code>, or start it with{' '}
-            <code>openclaw gateway run</code>) so it picks up the new channel and starts polling
-            Telegram.
+            <b>3. Make sure the Gateway is running.</b> It applies channel changes without a
+            restart, so a running Gateway starts polling Telegram on its own. If it isn't
+            running, start it from the <b>Gateway</b> page.
           </li>
           <li>
             <b>4. Say hi & pair.</b> DM your bot. With the default <code>pairing</code> policy,
@@ -194,7 +197,7 @@ export default function Channels({ config, mutate, go }) {
 
       <Section
         title={`Routing — which agent answers which channel (${routeBindings.length})`}
-        subtitle="Bindings map incoming traffic to an agent. Anything that matches no binding goes to the default agent."
+        subtitle="Bindings map incoming traffic to an agent. A channel with no binding isn't answered by anyone — OpenClaw has no catch-all agent."
         actions={
           <button
             className="btn sm"
@@ -204,7 +207,7 @@ export default function Channels({ config, mutate, go }) {
                 c.bindings = c.bindings || [];
                 c.bindings.push({
                   type: 'route',
-                  agentId: defaultAgent,
+                  agentId: suggestedAgent,
                   match: { channel: Object.keys(channels)[0] || 'telegram' },
                 });
               })
@@ -215,9 +218,9 @@ export default function Channels({ config, mutate, go }) {
         }
       >
         {routeBindings.length === 0 ? (
-          <Callout kind="info">
-            No bindings — every channel currently goes to your default agent{' '}
-            <b>★ {defaultAgent}</b>. Add a binding to send, say, Telegram to a different agent.
+          <Callout kind="warn">
+            No bindings — no channel currently reaches any agent, so incoming messages go
+            unanswered. Add one so your channels get a reply.
           </Callout>
         ) : (
           <table className="tbl">
@@ -273,7 +276,6 @@ export default function Channels({ config, mutate, go }) {
                         <option key={a.id} value={a.id}>
                           {a.name || a.id}
                           {a.name ? ` (${a.id})` : ''}
-                          {a.default ? ' ★' : ''}
                         </option>
                       ))}
                     </select>
@@ -301,9 +303,10 @@ export default function Channels({ config, mutate, go }) {
           <p>
             When a message arrives, the Gateway checks your <code>bindings</code> for a matching
             channel (and account, if set). The bound agent gets the conversation — its own
-            workspace, model, and memory. No match? The <b>★ default agent</b> picks it up. This
-            is how you give Telegram to a fast everyday agent while keeping a heavyweight model
-            for direct work: one Gateway, different brains per channel. The CLI equivalent is{' '}
+            workspace, model, and memory. No match means no answer — since this install uses
+            explicit agent ownership, there's no fallback agent to catch stray traffic. This is
+            how you give Telegram to a fast everyday agent while keeping a heavyweight model for
+            direct work: one Gateway, different brains per channel. The CLI equivalent is{' '}
             <code>openclaw agents bind --agent &lt;id&gt; --bind &lt;channel&gt;</code>.
           </p>
         </Learn>

@@ -10,7 +10,11 @@ configure it.
 - **Overview** — a live architecture diagram built from your actual config: channels →
   Gateway → agents, with status, ports, and models. Click any box to jump to its settings.
 - **Agents** — create/edit/delete agents; set workspaces, primary models, fallbacks, and
-  model aliases. Badges show which values are *inherited from defaults* vs *overridden*.
+  model aliases. Badges show which values are *inherited from defaults* vs *overridden*,
+  and which channels route to each agent. Reads both the current `agents.entries` shape
+  and the retired `agents.list` array, but only ever writes `agents.entries`; on a config
+  still using the old array, editing is disabled with a pointer to
+  `openclaw doctor --fix`.
 - **Channels & Routing** — connect external messaging (Telegram first-class: bot token,
   DM policy, allow list; other channels via generic editors), and bind each channel to
   the agent that should answer it. Includes a step-by-step Telegram + BotFather guide.
@@ -35,8 +39,10 @@ configure it.
 
 - Node.js 22.22.3+, 24.15.0+, or 25.9.0+ (matching OpenClaw's supported runtimes)
 - An OpenClaw config at `~/.openclaw/openclaw.json` (run `openclaw onboard` once if
-  you haven't). The UI pins and uses OpenClaw `2026.7.1-2`, while retaining a fallback
-  to a compatible global installation.
+  you haven't). The UI pins and uses OpenClaw `2026.9.2`, while retaining a fallback
+  to a compatible global installation. If the pinned copy can't run — usually because the
+  active Node is older than OpenClaw requires — the Overview page says which `openclaw`
+  was used instead, and the server logs why each candidate was rejected.
 
 ## Quick start (development)
 

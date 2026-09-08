@@ -1,11 +1,15 @@
 import React from 'react';
-import { Section, Learn, StatusPill } from '../components/ui.jsx';
+import { Section, Learn, StatusPill, Callout } from '../components/ui.jsx';
 import ArchDiagram from '../components/ArchDiagram.jsx';
+import { listAgents, isRouteBinding } from '../lib/agents.js';
 
 export default function Overview({ config, status, go }) {
-  const agents = config.agents?.list || [];
+  const agents = listAgents(config);
   const gw = config.gateway || {};
-  const defaultAgent = agents.find((a) => a.id === status?.defaultAgent) || agents[0];
+  const routedAgents = new Set(
+    (config.bindings || []).filter(isRouteBinding).map((b) => b.agentId).filter(Boolean)
+  );
+  const cli = status?.cli;
 
   return (
     <>
@@ -15,6 +19,27 @@ export default function Overview({ config, status, go }) {
         <code>{status?.configPath || '~/.openclaw/openclaw.json'}</code> — the single source of
         truth for your whole setup. Click any box in the diagram to jump to its settings.
       </p>
+
+      {cli && !cli.found && (
+        <Callout kind="danger">
+          No usable <code>openclaw</code> CLI was found, so version info, config validation,
+          chat, and Gateway start/stop are all unavailable. Check the server log for the
+          candidates that were tried and why each was rejected.
+        </Callout>
+      )}
+      {cli?.found && !cli.matchesPin && (
+        <Callout kind="warn">
+          Using OpenClaw <b>{cli.version}</b> from <code>{cli.path}</code>, but this UI is built
+          for <b>{cli.supportedVersion}</b>. Behaviour may differ from what the forms expect.
+          {cli.strategy !== 'bundled' && (
+            <>
+              {' '}
+              The version pinned by this project couldn't be run — usually a Node version
+              mismatch. Run <code>nvm use</code> in the repo before starting the UI.
+            </>
+          )}
+        </Callout>
+      )}
 
       <div className="stat-grid">
         <div className="stat">
@@ -38,9 +63,7 @@ export default function Overview({ config, status, go }) {
           <div className="k">Agents</div>
           <div className="v">
             {agents.length}
-            <span className="kv-inline">
-              ★ {defaultAgent?.name || defaultAgent?.id || '—'}
-            </span>
+            <span className="kv-inline">{routedAgents.size} routed</span>
           </div>
         </div>
         <div className="stat">
@@ -78,8 +101,9 @@ export default function Overview({ config, status, go }) {
           that acts as its memory and file sandbox) and its own <i>model</i> configuration. You
           might keep a fast/cheap agent for everyday chat and a powerful one for hard problems —
           that's exactly what your <code>{agents[0]?.id || 'main'}</code>
-          {agents[1] ? ` and ${agents[1].id} agents do` : ' agent does'}. The ★ default agent
-          receives messages that aren't routed anywhere specific.
+          {agents[1] ? ` and ${agents[1].id} agents do` : ' agent does'}. Which agent answers a
+          given channel is set by a routing binding — there's no catch-all agent, so a channel
+          with no binding isn't answered at all.
         </p>
         <p>
           <b>3. Everything is one JSON file.</b> All of this lives in{' '}

@@ -135,6 +135,18 @@ export default function Gateway({ config, mutate, status, refreshStatus, showToa
             {!gwStatus.serviceInstalled && up && !gwStatus.managedPid && (
               <span className="badge warn">started outside this UI</span>
             )}
+            {gwStatus.runningVersion && (
+              <span
+                className={`badge${gwStatus.runningVersion !== status?.version ? ' warn' : ''}`}
+                title={
+                  gwStatus.runningVersion !== status?.version
+                    ? `The running Gateway is on ${gwStatus.runningVersion}, but the CLI is ${status?.version}. Restart the Gateway to pick up the newer build.`
+                    : undefined
+                }
+              >
+                v{gwStatus.runningVersion}
+              </span>
+            )}
           </div>
           <div className="row">
             {!up ? (
@@ -350,38 +362,27 @@ export default function Gateway({ config, mutate, status, refreshStatus, showToa
       </Section>
 
       <Section title="Tailscale" subtitle="Optional: reach your Gateway from anywhere through your private tailnet.">
-        <div className="grid-2">
-          <Field
-            label="Tailscale mode"
-            hint="off: not used. serve: private to your tailnet. funnel: exposed to the public internet (be careful)."
+        {/* `resetOnExit` was removed in OpenClaw 2026.8 — the schema now accepts
+            only `mode` and the deprecated `preserveFunnel`. Writing the old key
+            makes the whole config fail validation, which blocks every save. */}
+        <Field
+          label="Tailscale mode"
+          hint="off: not used. serve: private to your tailnet. funnel: exposed to the public internet (be careful)."
+        >
+          <select
+            value={gw.tailscale?.mode || 'off'}
+            onChange={(e) =>
+              setGw((g) => {
+                g.tailscale = g.tailscale || {};
+                g.tailscale.mode = e.target.value;
+              })
+            }
           >
-            <select
-              value={gw.tailscale?.mode || 'off'}
-              onChange={(e) =>
-                setGw((g) => {
-                  g.tailscale = g.tailscale || {};
-                  g.tailscale.mode = e.target.value;
-                })
-              }
-            >
-              <option value="off">off</option>
-              <option value="serve">serve</option>
-              <option value="funnel">funnel</option>
-            </select>
-          </Field>
-          <Field label="Reset on exit" hint="Undo the Tailscale serve/funnel config when the Gateway stops.">
-            <Toggle
-              checked={!!gw.tailscale?.resetOnExit}
-              onChange={(v) =>
-                setGw((g) => {
-                  g.tailscale = g.tailscale || {};
-                  g.tailscale.resetOnExit = v;
-                })
-              }
-              label={gw.tailscale?.resetOnExit ? 'enabled' : 'disabled'}
-            />
-          </Field>
-        </div>
+            <option value="off">off</option>
+            <option value="serve">serve</option>
+            <option value="funnel">funnel</option>
+          </select>
+        </Field>
         {gw.tailscale?.mode === 'funnel' && (
           <Callout kind="danger">
             ⚠️ <b>funnel</b> publishes your Gateway to the open internet. Only use it with strong

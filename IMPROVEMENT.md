@@ -1,6 +1,6 @@
 # Improvement opportunities
 
-The project is now aligned with OpenClaw `2026.7.1-2`. The items below are suggested
+The project is now aligned with OpenClaw `2026.9.2`. The items below are suggested
 next steps, ordered by likely user value.
 
 ## High priority
@@ -25,7 +25,8 @@ next steps, ordered by likely user value.
    user-confirmed update path.
 6. **Replace port probing with Gateway health checks.** A listening TCP port does not prove
    that the OpenClaw Gateway is healthy. Use `gateway status --json --require-rpc` and surface
-   its capability, config-audit, and plugin-version-drift details.
+   its capability, config-audit, and plugin-version-drift details. (Partly done: status now
+   probes when the port is up, which is what supplies the running Gateway's version.)
 7. **Support richer routing.** Add account-, peer-, guild-, and role-level route matching,
    preserve binding order, and display the newer persistent ACP binding type without editing
    it accidentally.
